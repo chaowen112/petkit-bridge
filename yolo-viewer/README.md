@@ -49,8 +49,13 @@ mkdir -p "$HOME/.local/state/petcam"
 plist="$HOME/.local/state/petcam/com.petkit.viewer.headless.plist"
 .venv/bin/python run_headless.py --launchd-plist > "$plist"
 plutil -lint "$plist"
-sudo install -o root -g wheel -m 0644 "$plist" /Library/LaunchDaemons/com.petkit.viewer.headless.plist
-sudo launchctl bootstrap system /Library/LaunchDaemons/com.petkit.viewer.headless.plist
+# Pre-create stderr: the unprivileged service cannot create a file in /var/log.
+if [ ! -e /var/log/petcam-headless.log ]; then
+  sudo install -o "$(id -un)" -g "$(id -gn)" -m 0600 /dev/null /var/log/petcam-headless.log
+fi
+test -w /var/log/petcam-headless.log &&
+  sudo install -o root -g wheel -m 0644 "$plist" /Library/LaunchDaemons/com.petkit.viewer.headless.plist &&
+  sudo launchctl bootstrap system /Library/LaunchDaemons/com.petkit.viewer.headless.plist
 ```
 
 Stop the old viewer instance during cutover so it cannot keep the listener port or process lock. Verify `sudo launchctl print system/com.petkit.viewer.headless`, confirm the worker runs as the configured non-root user, and check for advancing inference and a complete JPEG through the authenticated viewer. Stderr for the system job goes to `/var/log/petcam-headless.log`; do not put go2rtc credentials or the bearer token into the plist.
