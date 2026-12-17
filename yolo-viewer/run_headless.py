@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import pwd
+import shlex
 import sys
 
 import run_local
@@ -16,9 +17,25 @@ import run_local
 DAEMON_LABEL = "com.petkit.viewer.headless"
 
 
+def loopback_command(known_hosts: Path, state_home: Path, username: str) -> list[str]:
+    worker = shlex.join([
+        "/usr/bin/env", f"XDG_STATE_HOME={state_home}", sys.executable, "-u",
+        str(Path(__file__).resolve()), "--ssh-worker",
+    ])
+    return [
+        "/usr/bin/ssh", "-F", "/dev/null", "-nT", "-l", username,
+        "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes",
+        "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known_hosts}",
+        "-o", "GlobalKnownHostsFile=/dev/null", "-o", "UpdateHostKeys=no",
+        "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ConnectTimeout=4",
+        "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "127.0.0.1", worker,
+    ]
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--launchd-plist", action="store_true", help="render a system LaunchDaemon plist and exit")
+    cli.add_argument("--ssh-worker", action="store_true", help=argparse.SUPPRESS)
     args = cli.parse_args()
     if os.getuid() == 0 or os.geteuid() == 0:
         print("Run Petcam as an unprivileged user", file=sys.stderr)
@@ -40,17 +57,24 @@ def main() -> int:
         return 0
     os.umask(0o077)
     home = Path.home()
-    state_home = os.environ.get("XDG_STATE_HOME")
-    state = (Path(state_home) if state_home else home / ".local" / "state") / "petcam"
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or home / ".local" / "state").resolve()
+    state = state_home / "petcam"
     state.mkdir(parents=True, mode=0o700, exist_ok=True)
+    pinned = state / "loopback-known-hosts"
+    if not args.ssh_worker and pinned.is_file():
+        argv = loopback_command(pinned, state_home, pwd.getpwuid(os.getuid()).pw_name)
+        os.execv(argv[0], argv)
     fd = os.open(state / "viewer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            if exc.errno in (errno.EACCES, errno.EAGAIN):
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            if not args.ssh_worker:
                 return 0
-            raise
+            print("Headless SSH worker waiting for viewer lock", file=sys.stderr, flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
         lock.seek(0)
         lock.truncate()
         lock.write(f"{os.getpid()}\n")

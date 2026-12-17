@@ -60,6 +60,24 @@ test -w /var/log/petcam-headless.log &&
 
 Stop the old viewer instance during cutover so it cannot keep the listener port or process lock. Verify `sudo launchctl print system/com.petkit.viewer.headless`, confirm the worker runs as the configured non-root user, and check for advancing inference and a complete JPEG through the authenticated viewer. Stderr for the system job goes to `/var/log/petcam-headless.log`; do not put go2rtc credentials or the bearer token into the plist.
 
+### Existing loopback SSH for stricter macOS hosts
+
+If the system daemon running as the ordinary user still gets `Local network prohibited`, the same launcher can supervise the viewer through existing macOS Remote Login. Use this only if loopback SSH already works without an agent or a password. No new SSH server, authorized key, or global privacy exception is required. From the ordinary viewer account:
+
+```sh
+umask 077
+known="$HOME/.local/state/petcam/loopback-known-hosts"
+pin=$(mktemp "$known.XXXXXX")
+awk '$1 == "ssh-ed25519" {print "127.0.0.1", $1, $2; found=1} END {exit !found}' \
+  /etc/ssh/ssh_host_ed25519_key.pub > "$pin" &&
+  ssh -F /dev/null -o BatchMode=yes -o IdentityAgent=none -o IdentitiesOnly=yes \
+    -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$pin" -o GlobalKnownHostsFile=/dev/null \
+    -o UpdateHostKeys=no 127.0.0.1 /usr/bin/id -un &&
+  mv -n "$pin" "$known"
+```
+
+The launcher auto-selects this transport when the pin file exists; it only connects to `127.0.0.1`, disables forwarding, and uses the same user's existing default identity files. Do not start an extra worker or kill the active one until the daemon is running and its SSH worker reports that it is waiting for the viewer lock. Then stop the interim worker and verify that the daemon-backed worker owns the listener. After a server host-key rotation, verify the new system public key locally and replace the pin deliberately.
+
 ## Validation
 
 ```bash
