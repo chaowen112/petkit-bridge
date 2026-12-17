@@ -101,7 +101,7 @@ def make_rtsp_url(base_url: str, username: str, password: str, stream_name: str)
     return urlunsplit((parts.scheme, netloc, path, "", ""))
 
 
-def main() -> int:
+def main(*, show_link: bool = True) -> int:
     try:
         values = load_local_env()
         api_url = validate_url(values.get("GO2RTC_API_URL", ""), "http", "GO2RTC_API_URL")
@@ -131,7 +131,8 @@ def main() -> int:
     os.environ["YOLO_CAT_ALERT_COOLDOWN_SECONDS"] = values.get("YOLO_CAT_ALERT_COOLDOWN_SECONDS", "10")
     os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
 
-    print(f"Viewer link (home LAN only): http://{link_host}:{port}/{viewer_token}", flush=True)
+    if show_link:
+        print(f"Viewer link (home LAN only): http://{link_host}:{port}/{viewer_token}", flush=True)
     import uvicorn
     uvicorn.run("app:app", host=viewer_host, port=port, access_log=False)
     return 0

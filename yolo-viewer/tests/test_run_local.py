@@ -44,3 +44,28 @@ def test_telegram_alert_target_requires_a_numeric_telegram_chat():
     assert validate_telegram_target("") == ""
     with pytest.raises(RuntimeError, match="Telegram target"):
         validate_telegram_target("https://example.com/")
+
+
+def test_noninteractive_start_never_prints_the_bearer_link(monkeypatch, capsys):
+    import sys
+    from types import SimpleNamespace
+    import run_local
+
+    token = "test-secret-viewer-token"
+    env = {
+        "GO2RTC_API_URL": "http://relay.example:1984",
+        "GO2RTC_RTSP_BASE_URL": "rtsp://relay.example:8554",
+        "GO2RTC_API_USERNAME": "user",
+        "GO2RTC_API_PASSWORD": "pass",
+        "YOLO_VIEWER_TOKEN": token,
+    }
+    for key in ("YOLO_VIEWER_TOKEN", "YOLO_RTSP_URL", "YOLO_MODEL", "YOLO_INFERENCE_FPS",
+                "YOLO_CAT_ALERT_TARGET", "YOLO_CAT_ALERT_MIN_CONFIDENCE",
+                "YOLO_CAT_ALERT_COOLDOWN_SECONDS", "OPENCV_LOG_LEVEL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(run_local, "load_local_env", lambda: env)
+    monkeypatch.setattr(run_local, "api_get", lambda *args: {})
+    monkeypatch.setattr(run_local, "wait_for_petkit_stream", lambda *args: "petkit_test")
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=lambda *args, **kwargs: None))
+    assert run_local.main(show_link=False) == 0
+    assert token not in capsys.readouterr().out

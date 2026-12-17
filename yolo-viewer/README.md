@@ -37,9 +37,27 @@ If HA has multiple PetKit cameras, set `YOLO_STREAM_NAME` to the intended stream
 
 Set `YOLO_CAT_ALERT_TARGET=telegram:<chat_id>[:<thread_id>]` in the private `.env` to send an annotated JPEG when YOLO detects a cat. The viewer uses the already configured `hermes send` Telegram transport; no Telegram bot token is copied into this project. Default cat-alert confidence threshold is `0.3` (30%); cooldown has a hard minimum of 10 seconds, so continuous detections send at most one photo every 10 seconds. No video is sent. Use `hermes send --list telegram` to inspect configured targets.
 
-## Validation
+## Headless macOS service
+
+Use a **system LaunchDaemon** with `UserName` set to the ordinary viewer account, not a per-login LaunchAgent. A LaunchAgent can be refused by macOS Local Network privacy even when the exact same Python command works over SSH. The launcher uses a process lock, keeps the existing `.env` and alert state, and does not print the bearer URL.
+
+From the viewer checkout, as the intended non-root service user:
 
 ```sh
+umask 077
+mkdir -p "$HOME/.local/state/petcam"
+plist="$HOME/.local/state/petcam/com.petkit.viewer.headless.plist"
+.venv/bin/python run_headless.py --launchd-plist > "$plist"
+plutil -lint "$plist"
+sudo install -o root -g wheel -m 0644 "$plist" /Library/LaunchDaemons/com.petkit.viewer.headless.plist
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.petkit.viewer.headless.plist
+```
+
+Stop the old viewer instance during cutover so it cannot keep the listener port or process lock. Verify `sudo launchctl print system/com.petkit.viewer.headless`, confirm the worker runs as the configured non-root user, and check for advancing inference and a complete JPEG through the authenticated viewer. Stderr for the system job goes to `/var/log/petcam-headless.log`; do not put go2rtc credentials or the bearer token into the plist.
+
+## Validation
+
+```bash
 uv run pytest -q
 ```
 
